@@ -1,6 +1,7 @@
 import ast
 import operator
-
+from datetime import datetime
+from zoneinfo import ZoneInfo
 from langchain_core.tools import tool
 
 # Supported arithmetic operations
@@ -89,3 +90,19 @@ def calculator(expression: str) -> str:
 
     except Exception:
         return "Error: could not calculate this expression."
+
+
+@tool
+def current_datetime() -> str:
+    """Get the current date and time in India."""
+    now = datetime.now(ZoneInfo("Asia/Kolkata"))
+    return now.strftime("%A, %d %B %Y, %I:%M:%S %p IST")
+
+
+@tool
+def search_uploaded_pdf(question: str) -> str:
+    """Search uploaded PDF documents to answer questions about their contents."""
+    return (
+        "PDF search is not connected yet. "
+        "Please connect the current user's RAG instance."
+    )

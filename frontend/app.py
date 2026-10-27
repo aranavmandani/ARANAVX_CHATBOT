@@ -105,6 +105,34 @@ os.makedirs(DOCUMENT_FOLDER, exist_ok=True)
 os.makedirs(VECTORSTORE_FOLDER, exist_ok=True)
 
 
+def restore_chat_rag(chat, model):
+    """
+    Restore the saved FAISS index for a conversation.
+    Return its RAG object, or None if no index exists.
+    """
+    vectorstore_path = os.path.join(
+        VECTORSTORE_FOLDER,
+        chat.id,
+        "combined_index"
+    )
+
+    index_file = os.path.join(
+        vectorstore_path,
+        "index.faiss"
+    )
+
+    # No saved FAISS index for this conversation.
+    if not os.path.isfile(index_file):
+        return None
+
+    # Load the existing index from disk.
+    vector_store = VectorStore()
+    vector_store.load(vectorstore_path)
+
+    # Restore the RAG object around the loaded index.
+    return RAG(vector_store, model)
+
+
 # =========================================================
 # Authentication
 # =========================================================
@@ -283,12 +311,19 @@ if (
     or st.session_state.get("chatbot_user_id") != current_user_id
 ):
 
+    # Restore the PDF index for the active cponversation.
+    if current_chat.rag is None:
+        current_chat.rag = restore_chat_rag(
+            current_chat,
+            model
+        )
+    # Initialize the chatbot with the restored RAG object.
     st.session_state.chatbot = ChatBot(
         model,
         current_chat,
         chat_manager
     )
-
+    st.session_state.chatbot.set_rag(current_chat.rag)
     st.session_state.chatbot_user_id = current_user_id
 
 else:
@@ -479,13 +514,16 @@ for chat_id, chat in list(chat_manager.chats.items()):
 
             selected_chat = chat_manager.get_current_chat()
 
-            if selected_chat is not None:
-
-                st.session_state.chatbot.set_chat(selected_chat)
-
-                st.session_state.chatbot.set_rag(
-                    selected_chat.rag
+            # Load the saved PDF index if it is not already in memory.
+            if selected_chat.rag is None:
+                selected_chat.rag = restore_chat_rag(
+                    selected_chat,
+                    model
                 )
+
+            # Attach the selected conversation and its own RAG object.
+            st.session_state.chatbot.set_chat(selected_chat)
+            st.session_state.chatbot.set_rag(selected_chat.rag)
 
             st.rerun()
 
@@ -626,34 +664,30 @@ for message in messages:
 # =========================================================
 
 if user_input:
-
-    # Display the user's message.
     with st.chat_message("user"):
         st.write(user_input)
 
-    # Display the assistant response.
     with st.chat_message("assistant"):
-
-        # PDF uploaded: use RAG.
-        if current_chat.rag is not None:
-
+        try:
+            # Use the LangGraph agent for all questions.
             stream_and_render(
-                st.session_state.chatbot.stream_rag_chat(user_input)
+                st.session_state.chatbot.stream_agent_chat(user_input)
             )
 
-            # Get sources for the current response.
-            sources = current_chat.rag.last_sources
+            # Display PDF sources used by the agent.
+            current_chat = chat_manager.get_current_chat()
+            sources = (
+                current_chat.rag.last_sources
+                if current_chat and current_chat.rag
+                else []
+            )
 
             if sources:
-
                 with st.expander("📚 Sources"):
-
                     for source in sources:
-
                         file_name = os.path.basename(
-                            source["source"]
+                            source.get("source", "Unknown")
                         )
-
                         page = source.get("page")
 
                         if page is not None:
@@ -663,9 +697,5 @@ if user_input:
                         else:
                             st.write(f"📄 {file_name}")
 
-        # No PDF: use normal chat with calculator tool calling.
-        else:
-
-            stream_and_render(
-                st.session_state.chatbot.stream_chat(user_input)
-            )
+        except Exception as error:
+            st.error(f"Unable to generate a response: {error}")

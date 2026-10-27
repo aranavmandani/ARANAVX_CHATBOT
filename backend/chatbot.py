@@ -1,7 +1,7 @@
 from backend.memory import ChatHistory
-from backend.tools import calculator
+from backend.tools import calculator, current_datetime
 from langchain_core.messages import SystemMessage, ToolMessage
-
+from backend.agent import AIAgent
 
 class ChatBot:
 
@@ -18,6 +18,10 @@ class ChatBot:
 
         # Store rag
         self.rag = rag
+
+        # Store agent
+        self.agent = AIAgent(model)
+        self.agent.set_rag(rag)
 
         # Define the system instruction for AI assistant
         self.system_message = SystemMessage(
@@ -38,7 +42,8 @@ class ChatBot:
         self.chat = chat
 
     def set_rag(self, rag):
-            self.rag = rag
+        self.rag = rag
+        self.agent.set_rag(rag)
 
     def generate_title(self, user_input):
 
@@ -90,24 +95,27 @@ class ChatBot:
             *self.chat.history.get_messages()
         ]
 
-        # Make the calculator available to the model
-        tool_model = self.model.bind_tools([calculator])
+        # Make the tools available to the model
+        tools = [calculator, current_datetime]
+        tool_model = self.model.bind_tools(tools)
 
         # Ask the model whether it needs a tool
         response = tool_model.invoke(messages)
 
-        full_response = ""
+        messages.append(response)
+
 
         # Execute requested tool calls
-        if response.tool_calls:
-
-            # Include the model's tool request in the conversation
-            messages.append(response)
+        while response.tool_calls:
 
             for tool_call in response.tool_calls:
+                tool_name = tool_call["name"]
+                tool_args = tool_call["args"]
 
-                if tool_call["name"] == "calculator":
-                    result = calculator.invoke(tool_call["args"])
+                if tool_name == "calculator":
+                    result = calculator.invoke(tool_args)
+                elif tool_name == "current_datetime":
+                    result = current_datetime.invoke(tool_args)
                 else:
                     result = "Error: Requested tool is unavailable."
 
@@ -118,22 +126,15 @@ class ChatBot:
                         tool_call_id=tool_call["id"]
                     )
                 )
+            # Ask the model to interpret the tool results.
+            response = tool_model.invoke(messages)
+            messages.append(response)
 
-            # Generate and stream the final answer
-            for chunk in self.model.stream(messages):
-                content = chunk.content
+        full_response = response.content
 
-                if isinstance(content, str) and content:
-                    full_response += content
-                    yield content
+        if isinstance(full_response, str) and full_response:
+            yield full_response
 
-        else:
-            # The model answered without needing a tool
-            content = response.content
-
-            if isinstance(content, str):
-                full_response = content
-                yield content
 
         # Save the final assistant response
         self.chat.history.add_ai_message(full_response)
@@ -225,8 +226,53 @@ class ChatBot:
         )
 
 
-    def clear_history(self):
+    
+    def stream_agent_chat(self, user_input):
+        if self.chat.title == "New Chat":
+            title = self.generate_title(user_input)
+            self.chat.set_title(title)
 
-        # Clear all previous messages and start new conversation
-        self.chat.history.clear()
+            self.chat_manager.db.save_conversation(
+                self.chat.id,
+                title,
+                user_id=self.chat_manager.user_id
+            )
 
+        # 1. Capture previos messages before adding the new question
+        history = self.chat.history.get_messages().copy()
+
+        try:
+            # 2. Give the agent the previous conversation
+            answer = self.agent.run(user_input, history)
+            full_response = (
+                answer if isinstance(answer, str) else str(answer)
+            )
+
+        except Exception as error:
+            full_response = (
+                f"Sorry, the agent encountered an error: {error}"
+            )
+
+        # 3. Save the current user message
+        self.chat.history.add_user_message(user_input)
+
+        self.chat_manager.db.save_message(
+            self.chat.id,
+            "user",
+            user_input,
+            user_id=self.chat_manager.user_id
+        )
+
+        # 4. Save the assistant's response and available sources
+        sources = self.rag.last_sources if self.rag else []
+
+        self.chat.history.add_ai_message(full_response, sources)
+
+        self.chat_manager.db.save_message(
+            self.chat.id,
+            "assistant",
+            full_response,
+            user_id=self.chat_manager.user_id
+        )
+
+        yield full_response

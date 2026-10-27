@@ -101,6 +101,12 @@ class ChatManager:
 
             self.chats[chat_id] = chat
 
+        # Restore an active conversation after app restart
+        if conversations:
+            self.current_chat_id = conversations[-1][0]
+        else:
+            self.current_chat_id = None
+
     def delete_chat(self, chat_id):
 
         # Check whether chat exits
