@@ -1,5 +1,7 @@
 from backend.memory import ChatHistory
-from langchain_core.messages import SystemMessage
+from backend.tools import calculator
+from langchain_core.messages import SystemMessage, ToolMessage
+
 
 class ChatBot:
 
@@ -18,7 +20,18 @@ class ChatBot:
         self.rag = rag
 
         # Define the system instruction for AI assistant
-        self.system_message = SystemMessage(content = "You are a helpful AI Assistant.")
+        self.system_message = SystemMessage(
+            content="""
+            You are a helpful AI assistant.
+
+            For mathematical calculations:
+            - Use the calculator tool whenever accurate arithmetic is needed.
+            - Explain the result clearly.
+            - Write fractions using simple text such as 14/902 = 7/451.
+            - Avoid raw LaTeX commands such as \\displaystyle and \\frac.
+            - Use readable plain text for mathematical expressions.
+            """
+        )
 
 
     def set_chat(self, chat):
@@ -36,7 +49,7 @@ class ChatBot:
         - Maximum 5 words
         - Keep it concise
         - Do not use quotes
-        - Return only thee title
+        - Return only the title
 
         User message:
         {user_input}
@@ -47,26 +60,23 @@ class ChatBot:
         return response.content.strip()
 
 
+
     def stream_chat(self, user_input):
 
-        # Generate title only if the first message
+        # Generate a title only for a new conversation
         if self.chat.title == "New Chat":
-
             title = self.generate_title(user_input)
-
             self.chat.set_title(title)
 
-            # Update the title in database
             self.chat_manager.db.save_conversation(
                 self.chat.id,
                 title,
                 user_id=self.chat_manager.user_id
             )
 
-        # Add user message to the chat history
+        # Add and persist the user's message
         self.chat.history.add_user_message(user_input)
 
-        # Save user message to the database
         self.chat_manager.db.save_message(
             self.chat.id,
             "user",
@@ -74,32 +84,60 @@ class ChatBot:
             user_id=self.chat_manager.user_id
         )
 
-        # Complete conversation including system message and previous messages
+        # Prepare conversation history
         messages = [
             self.system_message,
             *self.chat.history.get_messages()
         ]
 
-        # Store complete response
+        # Make the calculator available to the model
+        tool_model = self.model.bind_tools([calculator])
+
+        # Ask the model whether it needs a tool
+        response = tool_model.invoke(messages)
 
         full_response = ""
 
-        # Stream response chunk from LLM
-        for chunk in self.model.stream(messages):
+        # Execute requested tool calls
+        if response.tool_calls:
 
-            # Get text from the current chunk
-            content = chunk.content
+            # Include the model's tool request in the conversation
+            messages.append(response)
 
-            # Add chunk to the complete response
-            full_response += content
+            for tool_call in response.tool_calls:
 
-            # Yield chunk to streamlit
-            yield content
+                if tool_call["name"] == "calculator":
+                    result = calculator.invoke(tool_call["args"])
+                else:
+                    result = "Error: Requested tool is unavailable."
 
-        # Save complete AI response to chat history
+                # Return the tool result to the model
+                messages.append(
+                    ToolMessage(
+                        content=str(result),
+                        tool_call_id=tool_call["id"]
+                    )
+                )
+
+            # Generate and stream the final answer
+            for chunk in self.model.stream(messages):
+                content = chunk.content
+
+                if isinstance(content, str) and content:
+                    full_response += content
+                    yield content
+
+        else:
+            # The model answered without needing a tool
+            content = response.content
+
+            if isinstance(content, str):
+                full_response = content
+                yield content
+
+        # Save the final assistant response
         self.chat.history.add_ai_message(full_response)
 
-        # Save AI message to the database
         self.chat_manager.db.save_message(
             self.chat.id,
             "assistant",
