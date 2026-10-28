@@ -1,8 +1,8 @@
-
 # Environment variables and secrets
 .env
 .env.*
 !.env.example
+.streamlit/secrets.toml
 
 # Python
 __pycache__/
@@ -10,9 +10,12 @@ __pycache__/
 .venv/
 venv/
 env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
 
 # Streamlit
-.streamlit/secrets.toml
+.streamlit/config.toml
 
 # SQLite databases
 *.db
@@ -28,3 +31,7 @@ vectorstore/*
 
 # Logs
 *.log
+
+# Editors
+.vscode/
+.idea/
