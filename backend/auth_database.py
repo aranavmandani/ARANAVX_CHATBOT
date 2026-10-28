@@ -46,3 +46,6 @@ class User(Base):
 def init_auth_db():
     """Create authentication tables if they do not exist."""
     Base.metadata.create_all(bind=engine)
+
+
+init_auth_db()
