@@ -36,3 +36,9 @@ vectorstore/*
 # Editors
 .vscode/
 .idea/
+
+# Testing files
+.pytest_cache/
+.coverage
+htmlcov/
+coverage.xml

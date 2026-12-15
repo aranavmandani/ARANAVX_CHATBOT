@@ -54,36 +54,53 @@ class Database:
         self.connection.commit()
 
 
-
     def save_conversation(self, chat_id, title, user_id):
+
         cursor = self.connection.cursor()
 
         cursor.execute(
-            "SELECT 1 FROM conversations WHERE id = ?",
+            """
+            SELECT user_id
+            FROM conversations
+            WHERE id = ?
+            """,
             (chat_id,)
         )
 
         existing = cursor.fetchone()
 
-        if existing:
+        if existing is not None:
+
+            # Prevent unauthorized ownership changes
+            if existing[0] != user_id:
+
+                raise PermissionError(
+                    "Conversation access denied."
+                )
+
             cursor.execute(
                 """
                 UPDATE conversations
-                SET title = ?, user_id = ?
-                WHERE id = ?
+                SET title = ?
+                WHERE id = ? AND user_id = ?
                 """,
-                (title, user_id, chat_id)
+                (title, chat_id, user_id)
             )
+
         else:
+
             cursor.execute(
                 """
-                INSERT INTO conversations (id, title, user_id)
+                INSERT INTO conversations (
+                    id, title, user_id
+                )
                 VALUES (?, ?, ?)
                 """,
                 (chat_id, title, user_id)
             )
 
         self.connection.commit()
+
 
 
     def save_message(self, conversation_id, role, content, user_id):
