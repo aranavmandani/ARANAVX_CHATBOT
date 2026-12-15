@@ -1,4 +1,4 @@
-
+from backend.error_handler import handle_api_error
 from backend.agent import AIAgent
 
 
@@ -38,9 +38,19 @@ class ChatBot:
         {user_input}
         """
 
-        response = self.model.invoke(prompt)
+        try:
+            response = self.model.invoke(prompt)
 
-        return response.content.strip()
+            title = response.content.strip()
+
+            return "".join(title.strip()[:5]) or "Untitled Chat"
+
+        except Exception as error:
+
+            handle_api_error(error)
+
+            # Generate a fallback title without an API call
+            return " ".join(user_input.split()[:5]) or "Untitled Chat"
 
     def stream_agent_chat(self, user_input):
 
@@ -75,9 +85,7 @@ class ChatBot:
             if self.rag is not None:
                 self.rag.last_sources = []
 
-            full_response = (
-                f"Sorry, the agent encountered an error: {error}"
-            )
+            full_response = handle_api_error(error)
 
         # Save user message to chat history
         self.chat.history.add_user_message(user_input)
