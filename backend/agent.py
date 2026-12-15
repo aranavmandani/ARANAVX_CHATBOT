@@ -1,4 +1,3 @@
-import os
 from langgraph.prebuilt import create_react_agent
 from langchain_core.tools import tool
 from langchain_tavily import TavilySearch
@@ -66,7 +65,12 @@ class AIAgent:
                 - Use the date/time tool for current date and time.
                 - When using web search, base your answer on the returned results.
                 - If the results are insufficient, clearly state the limitation.
-                - Never invent URLs or claim you searched the web when you did not."""
+                - Never invent URLs or claim you searched the web when you did not.
+                - For PDF follow-up questions, use conversation history to formulate a 
+                complete standalone search question.
+                - Explain mathematical results clearly.
+                - Use readable mathematical expressions.
+                - Avoid raw LaTeX commands when plain text is sufficient."""
             ),
         )
 
@@ -75,6 +79,10 @@ class AIAgent:
 
     def run(self, user_input, history=None):
         from langchain_core.messages import HumanMessage
+
+        #Clear PDF sources from the previous request
+        if self.rag is not None:
+            self.rag.last_sources = []
 
         # Include previous conversation messages
         messages = list(history or [])

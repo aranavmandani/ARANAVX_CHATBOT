@@ -1,8 +1,11 @@
+
 import ast
 import operator
+import math
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from langchain_core.tools import tool
+
 
 # Supported arithmetic operations
 OPERATORS = {
@@ -15,54 +18,72 @@ OPERATORS = {
     ast.Pow: operator.pow,
 }
 
+
+# Supported unary operations
 UNARY_OPERATORS = {
     ast.UAdd: operator.pos,
-    ast.USub: operator.sub
+    ast.USub: operator.neg,
 }
+
+
+def validate_number(value):
+    """Validate the type and size of a number."""
+
+    if type(value) not in (int, float):
+        raise ValueError("Only real numbers are allowed.")
+
+    if isinstance(value, float) and not math.isfinite(value):
+        raise ValueError("Number must be finite.")
+
+    if abs(value) > 10**100:
+        raise ValueError("Number is too large.")
+
+    return value
+
 
 def evaluate_expression(node):
     """Evaluate only permitted arithmetic expressions."""
 
+    # Numeric constants
     if isinstance(node, ast.Constant):
-        if type(node.value) in (int, float):
-            return node.value
+        return validate_number(node.value)
 
-        raise ValueError("Only Numbers are allowed")
-
+    # Binary arithmetic operations
     if isinstance(node, ast.BinOp):
         operator_type = type(node.op)
 
         if operator_type not in OPERATORS:
-            raise ValueError("Unsupported Arithmetic operator.")
+            raise ValueError("Unsupported arithmetic operator.")
 
         left = evaluate_expression(node.left)
         right = evaluate_expression(node.right)
 
-        # Prevent excessively large exponent calculations.
+        # Prevent excessively large exponent calculations
         if operator_type is ast.Pow:
             if abs(right) > 100 or abs(left) > 10**6:
-                raise ValueError("Exponent calculation is too large.")
+                raise ValueError(
+                    "Exponent calculation is too large."
+                )
 
         result = OPERATORS[operator_type](left, right)
 
-        # Limit the size of the result.
-        if isinstance(result, (int, float)):
-            if abs(result) > 10**100:
-                raise ValueError("Result is too large.")
+        return validate_number(result)
 
-        return result
+    # Unary operations: positive and negative numbers
+    if isinstance(node, ast.UnaryOp):
+        operator_type = type(node.op)
 
-        if isinstance(node, ast.UnaryOp):
-            operator_type = type(node.op)
+        if operator_type not in UNARY_OPERATORS:
+            raise ValueError("Unsupported unary operator.")
 
-            if operator_type not in UNARY_OPERATORS:
-                raise ValueError("Unsupported unary operator.")
+        result = UNARY_OPERATORS[operator_type](
+            evaluate_expression(node.operand)
+        )
 
-            return UNARY_OPERATORS[operator_type](
-                evaluate_expression(node.operand)
-            )
+        return validate_number(result)
 
-        raise ValueError("Invalid arithmetic expression.")
+    raise ValueError("Invalid arithmetic expression.")
+
 
 @tool
 def calculator(expression: str) -> str:
@@ -72,12 +93,17 @@ def calculator(expression: str) -> str:
     floor division, modulo, powers, parentheses, and negative numbers.
     Example: (245 * 36) + 10
     """
+
     try:
+        expression = expression.strip()
 
-        if not expression.strip() or len(expression) > 200:
-            return "Error: Enter a non-empty expression under 200 characters."
+        if not expression or len(expression) > 200:
+            return (
+                "Error: Enter a non-empty expression "
+                "of at most 200 characters."
+            )
 
-        tree = ast.parse(expression, mode='eval')
+        tree = ast.parse(expression, mode="eval")
         result = evaluate_expression(tree.body)
 
         return str(result)
@@ -89,20 +115,15 @@ def calculator(expression: str) -> str:
         return "Error: Invalid or unsupported arithmetic expression."
 
     except Exception:
-        return "Error: could not calculate this expression."
+        return "Error: Could not calculate this expression."
 
 
 @tool
 def current_datetime() -> str:
     """Get the current date and time in India."""
+
     now = datetime.now(ZoneInfo("Asia/Kolkata"))
-    return now.strftime("%A, %d %B %Y, %I:%M:%S %p IST")
 
-
-@tool
-def search_uploaded_pdf(question: str) -> str:
-    """Search uploaded PDF documents to answer questions about their contents."""
-    return (
-        "PDF search is not connected yet. "
-        "Please connect the current user's RAG instance."
+    return now.strftime(
+        "%A, %d %B %Y, %I:%M:%S %p IST"
     )

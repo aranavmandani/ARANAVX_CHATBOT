@@ -1,5 +1,4 @@
 from langchain_core.prompts import ChatPromptTemplate
-from backend.rag.vector_store import VectorStore
 
 
 class RAG:
@@ -83,6 +82,9 @@ class RAG:
     
     def answer(self, question):
 
+        # Clear previous sources
+        self.last_sources = []
+
         # Retrieve relevant chunks
         documents = self.vector_store.search(
             question,
@@ -118,8 +120,6 @@ class RAG:
             if source not in unique_sources:
                 unique_sources.append(source)
 
-        self.last_sources = unique_sources
-
 
         # Create context
         context_parts = []
@@ -147,10 +147,16 @@ class RAG:
             prompt_messages
         )
 
+        # Store sources after sucessful answer generation
+        self.last_sources = unique_sources
+
         return response.content
 
 
     def stream_answer(self, question, history):
+
+        # Clear previous sources
+        self.last_sources = []
 
         # Convert chat history to text
         history_parts = []
