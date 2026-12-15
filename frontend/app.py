@@ -5,6 +5,8 @@ import re
 import hashlib
 import json
 
+from backend.error_handler import handle_api_error
+
 # Ensure project root is in sys.path for backend imports
 sys.path.insert(
     0,
@@ -698,4 +700,4 @@ if user_input:
                             st.write(f"📄 {file_name}")
 
         except Exception as error:
-            st.error(f"Unable to generate a response: {error}")
+            st.error(handle_api_error(error))

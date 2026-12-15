@@ -2,7 +2,7 @@
 from langgraph.prebuilt import create_react_agent
 from langchain_core.tools import tool
 from langchain_tavily import TavilySearch
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import HumanMessage, AIMessageChunk
 from langchain_core.messages.utils import (
     trim_messages,
     count_tokens_approximately
@@ -51,7 +51,7 @@ class AIAgent:
 
                         if page is not None:
                             source_lines.append(
-                                f"- {name}, page {page}"
+                                f"- {name}, page {page+1}"
                             )
                         else:
                             source_lines.append(f"- {name}")
@@ -96,36 +96,35 @@ class AIAgent:
             prompt=(
                 """Tool selection rules:
 
-                - Use web search for current events, recent news,
-                  latest releases, and questions requiring
-                  up-to-date online information.
+                - Use web search for current events, recent news, latest releases, and questions requiring up-to-date online information.
 
-                - Use the PDF search tool for questions about
-                  the user's uploaded PDFs.
+                - Use the PDF search tool for questions about the user's uploaded PDFs.
 
                 - Use the calculator for mathematical calculations.
 
                 - Use the date/time tool for current date and time.
 
-                - When using web search, base your answer on
-                  the returned results.
+                - When using web search, base your answer on the returned results.
 
-                - If the results are insufficient, clearly
-                  state the limitation.
+                - If the results are insufficient, clearly state the limitation.
 
-                - Never invent URLs or claim you searched
-                  the web when you did not.
+                - Never invent URLs or claim you searched the web when you did not.
 
-                - For PDF follow-up questions, use conversation
-                  history to formulate a complete standalone
-                  search question.
+                - For PDF follow-up questions, use conversationhistory to formulate a complete standalone search question.
 
                 - Explain mathematical results clearly.
 
                 - Use readable mathematical expressions.
 
-                - Avoid raw LaTeX commands when plain text
-                  is sufficient.
+                - Avoid raw LaTeX commands when plain text is sufficient.
+                  
+                - When a tool is required, call the tool directly.
+                
+                - Do not generate introductory text before calling tools.
+
+                - Generate the user-facing answer after obtaining tool results.
+                
+                - Do not include internal reasoning or tool arguments in the answer.
                 """
             )
         )
@@ -158,8 +157,9 @@ class AIAgent:
 
         self.rag = rag
 
-    def run(self, user_input, history=None):
-        """Execute the AI agent and return its response."""
+    
+    def stream(self, user_input, history=None):
+        """Stream user-facing assistant text from LangGraph."""
 
         # Clear previous PDF sources
         if self.rag is not None:
@@ -168,20 +168,61 @@ class AIAgent:
         # Prepare limited conversation history
         messages = self.prepare_history(history)
 
-        # Add the current user question exactly once
+        # Add current user question
         messages.append(
             HumanMessage(content=user_input)
         )
 
-        # Run the LangGraph agent
-        result = self.graph.invoke({
-            "messages": messages
-        })
+        has_response = False
 
-        # Return the latest assistant response
-        for message in reversed(result["messages"]):
+        # Stream messages from LangGraph
+        for message_chunk, metadata in self.graph.stream(
+            {"messages": messages},
+            stream_mode="messages"
+        ):
 
-            if message.type == "ai" and message.content:
-                return message.content
+            # Ignore messages from tool nodes
+            if metadata.get("langgraph_node") != "agent":
+                continue
 
-        return "Sorry, I couldn't generate a response."
+            # Only process assistant message chunks
+            if not isinstance(message_chunk, AIMessageChunk):
+                continue
+
+            # Ignore tool-call arguments
+            if message_chunk.tool_call_chunks:
+                continue
+
+            content = message_chunk.content
+
+            # Handle plain text content
+            if isinstance(content, str):
+
+                if content:
+                    has_response = True
+                    yield content
+
+            # Handle structured content blocks
+            elif isinstance(content, list):
+
+                for block in content:
+
+                    if isinstance(block, str):
+
+                        if block:
+                            has_response = True
+                            yield block
+
+                    elif isinstance(block, dict):
+
+                        if block.get("type") == "text":
+
+                            text = block.get("text", "")
+
+                            if text:
+                                has_response = True
+                                yield text
+
+        # Fallback if no assistant text was generated
+        if not has_response:
+            yield "Sorry, I couldn't generate a response."
