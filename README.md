@@ -10,7 +10,8 @@ An agentic conversational AI application combining LangGraph tool orchestration,
 ![Coverage](https://img.shields.io/badge/backend_coverage-84%25-brightgreen)
 
 **Live demo:** 
-[![Live Demo](https://img.shields.io/badge/Live-Demo-brightgreen?style=for-the-badge)](https://aranavx-chatbot.onrender.com)
+[Launch ARANAVX Chatbot](https://aranavx-chatbot.onrender.com)
+> Hosted on Render's free tier. The initial request may take longer if the service is inactive.
 
 > Hosted on Render's free tier. The initial request may take longer if the service is inactive.
 
