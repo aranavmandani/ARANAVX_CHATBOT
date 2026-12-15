@@ -13,8 +13,6 @@ An agentic conversational AI application combining LangGraph tool orchestration,
 [Launch ARANAVX Chatbot](https://aranavx-chatbot.onrender.com)
 > Hosted on Render's free tier. The initial request may take longer if the service is inactive.
 
-> Hosted on Render's free tier. The initial request may take longer if the service is inactive.
-
 ## Features
 
 - **Agentic AI:** LangGraph selects tools for PDF questions, web search, arithmetic, and current date/time.
