@@ -1,0 +1,111 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1.0">
+
+    <title>ARANAVX - Logout</title>
+
+    <style>
+        body {
+            margin: 0;
+            font-family: Arial, sans-serif;
+            background: #0e1117;
+            color: white;
+            min-height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+
+        .container {
+            text-align: center;
+            padding: 32px;
+            background: #171b24;
+            border: 1px solid #30363d;
+            border-radius: 16px;
+        }
+
+        button, a {
+            display: block;
+            padding: 12px 24px;
+            margin: 12px auto;
+            border: none;
+            border-radius: 8px;
+            text-decoration: none;
+            cursor: pointer;
+        }
+
+        button {
+            background: #ff4b4b;
+            color: white;
+        }
+
+        a {
+            background: #30363d;
+            color: white;
+        }
+
+        #message {
+            color: #ff6b6b;
+        }
+    </style>
+</head>
+
+<body>
+
+<div class="container">
+
+    <h2>Logout from ARANAVX?</h2>
+
+    <p>Are you sure you want to log out?</p>
+
+    <button id="logoutButton">
+        Confirm Logout
+    </button>
+
+    <a href="/">Cancel</a>
+
+    <p id="message" role="status"></p>
+
+</div>
+
+<script>
+
+    document.getElementById("logoutButton")
+        .addEventListener("click", async function() {
+
+            this.disabled = true;
+
+            try {
+
+                const response = await fetch(
+                    "/auth/logout",
+                    {
+                        method: "POST",
+                        credentials: "same-origin"
+                    }
+                );
+
+                if (!response.ok) {
+                    throw new Error("Logout failed. Try again.");
+                }
+
+                window.location.replace("/auth/page");
+
+            } catch (error) {
+
+                document.getElementById("message")
+                    .textContent = error.message;
+
+                this.disabled = false;
+            }
+        });
+
+</script>
+
+</body>
+</html>

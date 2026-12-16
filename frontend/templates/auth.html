@@ -1,0 +1,352 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1.0">
+
+    <title>ARANAVX - Authentication</title>
+
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            font-family: Arial, sans-serif;
+            background: #0e1117;
+            color: #fafafa;
+            min-height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+
+        .container {
+            width: 420px;
+            max-width: 92%;
+            padding: 32px;
+            background: #171b24;
+            border: 1px solid #30363d;
+            border-radius: 16px;
+        }
+
+        h1, p {
+            text-align: center;
+        }
+
+        h1 {
+            font-size: 25px;
+        }
+
+        p {
+            color: #a0a0a0;
+        }
+
+        input:not([type="checkbox"]) {
+            width: 100%;
+            padding: 12px;
+            margin: 8px 0;
+            border: 1px solid #414754;
+            border-radius: 8px;
+            background: #0e1117;
+            color: white;
+        }
+
+        button {
+            width: 100%;
+            padding: 12px;
+            margin-top: 16px;
+            background: #ff4b4b;
+            color: white;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            font-size: 15px;
+        }
+
+        button:disabled {
+            opacity: 0.6;
+            cursor: wait;
+        }
+
+        .tabs {
+            display: flex;
+            gap: 10px;
+            margin-bottom: 20px;
+        }
+
+        .tabs button {
+            background: #30363d;
+        }
+
+        .tabs button.active {
+            background: #ff4b4b;
+        }
+
+        .remember {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin-top: 12px;
+            font-size: 14px;
+        }
+
+        .message {
+            margin-top: 15px;
+            font-size: 14px;
+            text-align: center;
+        }
+
+        .hidden {
+            display: none;
+        }
+    </style>
+</head>
+
+<body>
+
+<div class="container">
+
+    <h1>🤖 ARANAVX CHATBOT</h1>
+    <p>Your intelligent AI assistant</p>
+
+    <div class="tabs">
+        <button id="loginTab" class="active"
+                onclick="showForm('login')">
+            Login
+        </button>
+
+        <button id="signupTab"
+                onclick="showForm('signup')">
+            Sign Up
+        </button>
+    </div>
+
+    <!-- Login Form -->
+
+    <form id="loginForm">
+
+        <label for="loginEmail">Email</label>
+
+        <input id="loginEmail"
+               type="email"
+               autocomplete="username"
+               required>
+
+        <label for="loginPassword">Password</label>
+
+        <input id="loginPassword"
+               type="password"
+               autocomplete="current-password"
+               required>
+
+        <label class="remember">
+            <input id="rememberMe" type="checkbox">
+            Remember me for 30 days
+        </label>
+
+        <button type="submit">Login</button>
+
+    </form>
+
+    <!-- Signup Form -->
+
+    <form id="signupForm" class="hidden">
+
+        <label for="signupEmail">Email</label>
+
+        <input id="signupEmail"
+               type="email"
+               autocomplete="username"
+               required>
+
+        <label for="signupPassword">Password</label>
+
+        <input id="signupPassword"
+               type="password"
+               autocomplete="new-password"
+               minlength="8"
+               required>
+
+        <label for="confirmPassword">
+            Confirm Password
+        </label>
+
+        <input id="confirmPassword"
+               type="password"
+               autocomplete="new-password"
+               minlength="8"
+               required>
+
+        <button type="submit">Create Account</button>
+
+    </form>
+
+    <div id="message"
+         class="message"
+         role="status">
+    </div>
+
+</div>
+
+<script>
+
+    function showMessage(message, success = false) {
+
+        const element = document.getElementById("message");
+
+        element.textContent = message;
+
+        element.style.color = success
+            ? "#4ade80"
+            : "#ff6b6b";
+    }
+
+
+    function showForm(form) {
+
+        document.getElementById("loginForm")
+            .classList.toggle("hidden", form !== "login");
+
+        document.getElementById("signupForm")
+            .classList.toggle("hidden", form !== "signup");
+
+        document.getElementById("loginTab")
+            .classList.toggle("active", form === "login");
+
+        document.getElementById("signupTab")
+            .classList.toggle("active", form === "signup");
+
+        showMessage("");
+    }
+
+
+    async function authRequest(endpoint, data) {
+
+        const response = await fetch(endpoint, {
+            method: "POST",
+
+            headers: {
+                "Content-Type": "application/json"
+            },
+
+            credentials: "same-origin",
+
+            body: JSON.stringify(data)
+        });
+
+        const result = await response.json();
+
+        if (!response.ok) {
+
+            throw new Error(
+                typeof result.detail === "string"
+                    ? result.detail
+                    : "Authentication failed."
+            );
+        }
+
+        return result;
+    }
+
+
+    document.getElementById("loginForm")
+        .addEventListener("submit", async function(event) {
+
+            event.preventDefault();
+
+            const button = this.querySelector(
+                'button[type="submit"]'
+            );
+
+            button.disabled = true;
+
+            try {
+
+                await authRequest("/auth/login", {
+
+                    email: document
+                        .getElementById("loginEmail").value,
+
+                    password: document
+                        .getElementById("loginPassword").value,
+
+                    remember_me: document
+                        .getElementById("rememberMe").checked
+
+                });
+
+                window.location.replace("/");
+
+            } catch (error) {
+
+                showMessage(error.message);
+
+            } finally {
+
+                button.disabled = false;
+            }
+        });
+
+
+    document.getElementById("signupForm")
+        .addEventListener("submit", async function(event) {
+
+            event.preventDefault();
+
+            const password = document
+                .getElementById("signupPassword").value;
+
+            const confirmPassword = document
+                .getElementById("confirmPassword").value;
+
+            if (password !== confirmPassword) {
+
+                showMessage("Passwords do not match.");
+
+                return;
+            }
+
+            const button = this.querySelector(
+                'button[type="submit"]'
+            );
+
+            button.disabled = true;
+
+            try {
+
+                await authRequest("/auth/signup", {
+
+                    email: document
+                        .getElementById("signupEmail").value,
+
+                    password: password
+
+                });
+
+                this.reset();
+
+                showForm("login");
+
+                showMessage(
+                    "Account created! Please log in.",
+                    true
+                );
+
+            } catch (error) {
+
+                showMessage(error.message);
+
+            } finally {
+
+                button.disabled = false;
+            }
+        });
+
+</script>
+
+</body>
+</html>

@@ -1,6 +1,10 @@
 from backend.chat import Chat
 from backend.database import Database
 import uuid
+from backend.access_control import (
+    require_conversation_owner,
+    delete_chat_storage
+)
 
 class ChatManager:
 
@@ -50,9 +54,16 @@ class ChatManager:
 
     def switch_chat(self, chat_id):
 
-        # Switch to selected conversation
-        if chat_id in self.chats:
-            self.current_chat_id = chat_id
+        if chat_id not in self.chats:
+            return
+
+        require_conversation_owner(
+            self.db,
+            chat_id,
+            self.user_id
+        )
+
+        self.current_chat_id = chat_id
         
     def save_user_message(self, message):
 
@@ -109,22 +120,39 @@ class ChatManager:
 
     def delete_chat(self, chat_id):
 
-        # Check whether chat exits
         if chat_id not in self.chats:
             return
 
-        # Delete from database
-        self.db.delete_conversation(chat_id, self.user_id)
+        # Verify ownership before deleting anything.
+        require_conversation_owner(
+            self.db,
+            chat_id,
+            self.user_id
+        )
 
-        # Delete from memory
+        # Delete uploaded PDFs and FAISS indexes.
+        delete_chat_storage(
+            self.db,
+            self.user_id,
+            chat_id
+        )
+
+        # Delete conversation and messages from PostgreSQL.
+        self.db.delete_conversation(
+            chat_id,
+            self.user_id
+        )
+
+        # Remove conversation from memory.
         del self.chats[chat_id]
 
-        # If deleted chat was active
+        # Select another conversation if required.
         if self.current_chat_id == chat_id:
 
-            # select another available chat
             if self.chats:
-                self.current_chat_id = next(iter(self.chats))
+                self.current_chat_id = next(
+                    iter(self.chats)
+                )
 
             else:
                 self.current_chat_id = None
@@ -134,9 +162,18 @@ class ChatManager:
         if chat_id not in self.chats:
             return
 
-        # Update title in memory
+        require_conversation_owner(
+            self.db,
+            chat_id,
+            self.user_id
+        )
+
+        # Update database first.
+        self.db.rename_conversation(
+            chat_id,
+            new_title,
+            self.user_id
+        )
+
+        # Update memory after database operation.
         self.chats[chat_id].set_title(new_title)
-
-        # Update title in database
-        self.db.rename_conversation(chat_id, new_title, self.user_id)
-

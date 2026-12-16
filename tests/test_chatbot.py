@@ -6,15 +6,16 @@ from unittest.mock import MagicMock
 
 from backend.chatbot import ChatBot
 from backend.chat import Chat
-from backend.database import Database
 
+
+# =========================================================
+# Chatbot fixture
+# =========================================================
 
 @pytest.fixture
-def bot(tmp_path, monkeypatch):
+def bot(test_database, monkeypatch):
 
-    database = Database(
-        str(tmp_path / "test_chatbot.db")
-    )
+    database = test_database
 
     chat = Chat(
         "test-chat",
@@ -47,9 +48,7 @@ def bot(tmp_path, monkeypatch):
         manager
     )
 
-    yield chatbot
-
-    database.connection.close()
+    return chatbot
 
 
 def test_streaming_chunks(bot):
@@ -210,4 +209,124 @@ def test_pdf_sources_saved(bot):
                 "page": 0
             }
         ]
+    ]
+
+
+def test_multiple_conversation_turns(bot):
+
+    bot.agent.stream.return_value = iter([
+        "First answer"
+    ])
+
+    list(
+        bot.stream_agent_chat("First question")
+    )
+
+    bot.agent.stream.return_value = iter([
+        "Second answer"
+    ])
+
+    list(
+        bot.stream_agent_chat("Second question")
+    )
+
+    messages = bot.chat_manager.db.get_messages(
+        bot.chat.id,
+        user_id=1
+    )
+
+    assert messages == [
+        ("user", "First question"),
+        ("assistant", "First answer"),
+        ("user", "Second question"),
+        ("assistant", "Second answer")
+    ]
+
+def test_generated_title_persistence(bot):
+
+    bot.chat.set_title("New Chat")
+
+    bot.chat_manager.db.save_conversation(
+        bot.chat.id,
+        "New Chat",
+        user_id=1
+    )
+
+    bot.model.invoke.return_value = SimpleNamespace(
+        content="Machine Learning Basics"
+    )
+
+    bot.agent.stream.return_value = iter([
+        "Machine learning is a subset of AI."
+    ])
+
+    list(
+        bot.stream_agent_chat(
+            "Explain machine learning"
+        )
+    )
+
+    assert bot.chat.title == "Machine Learning Basics"
+
+    conversations = bot.chat_manager.db.get_conversations(
+        user_id=1
+    )
+
+    assert conversations == [
+        (bot.chat.id, "Machine Learning Basics")
+    ]
+
+def test_chatbot_message_privacy(bot):
+
+    bot.agent.stream.return_value = iter([
+        "Private AI response"
+    ])
+
+    list(
+        bot.stream_agent_chat("Private question")
+    )
+
+    database = bot.chat_manager.db
+
+    assert database.get_messages(
+        bot.chat.id,
+        user_id=2
+    ) == []
+
+    assert database.get_conversations(
+        user_id=2
+    ) == []
+
+    assert database.get_messages(
+        bot.chat.id,
+        user_id=1
+    ) == [
+        ("user", "Private question"),
+        ("assistant", "Private AI response")
+    ]
+
+def test_unicode_message_persistence(bot):
+
+    question = "ગુજરાતીમાં AI સમજાવો 🤖"
+
+    answer = "AI એટલે કૃત્રિમ બુદ્ધિ. π ≈ 3.14"
+
+    bot.agent.stream.return_value = iter([
+        answer
+    ])
+
+    result = "".join(
+        bot.stream_agent_chat(question)
+    )
+
+    assert result == answer
+
+    messages = bot.chat_manager.db.get_messages(
+        bot.chat.id,
+        user_id=1
+    )
+
+    assert messages == [
+        ("user", question),
+        ("assistant", answer)
     ]

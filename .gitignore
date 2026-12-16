@@ -17,6 +17,7 @@ env/
 
 # Streamlit
 .streamlit/config.toml
+.streamlit/secrets.toml
 
 # SQLite databases
 *.db
@@ -38,6 +39,7 @@ vectorstore/*
 .idea/
 
 # Testing files
+__pycache__/
 .pytest_cache/
 .coverage
 htmlcov/

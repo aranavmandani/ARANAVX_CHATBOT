@@ -24,7 +24,12 @@ from backend.rag.document_loader import DocumentLoader
 from backend.rag.vector_store import VectorStore
 from backend.rag.rag import RAG
 
-from backend.auth import signup_user, login_user
+from backend.session_manager import validate_session
+from backend.access_control import (
+    get_chat_storage_paths,
+    require_conversation_owner,
+    safe_child_path,
+)
 
 
 # =========================================================
@@ -93,45 +98,26 @@ def stream_and_render(generator):
 
 
 # =========================================================
-# Project paths
+# Authorized conversation storage
 # =========================================================
 
-ROOT_DIR = os.path.abspath(
-    os.path.join(os.path.dirname(__file__), "..")
-)
 
-DOCUMENT_FOLDER = os.path.join(ROOT_DIR, "documents")
-VECTORSTORE_FOLDER = os.path.join(ROOT_DIR, "vectorstore")
-
-os.makedirs(DOCUMENT_FOLDER, exist_ok=True)
-os.makedirs(VECTORSTORE_FOLDER, exist_ok=True)
+def authorized_storage_paths(chat, chat_manager):
+    user_id = st.session_state.authenticated_user["id"]
+    if chat_manager.user_id != user_id:
+        raise PermissionError("Conversation access denied.")
+    return get_chat_storage_paths(chat_manager.db, user_id, chat.id)
 
 
-def restore_chat_rag(chat, model):
-    """
-    Restore the saved FAISS index for a conversation.
-    Return its RAG object, or None if no index exists.
-    """
-    vectorstore_path = os.path.join(
-        VECTORSTORE_FOLDER,
-        chat.id,
-        "combined_index"
-    )
-
-    index_file = os.path.join(
-        vectorstore_path,
-        "index.faiss"
-    )
-
-    # No saved FAISS index for this conversation.
-    if not os.path.isfile(index_file):
+def restore_chat_rag(chat, model, chat_manager):
+    _, folder = authorized_storage_paths(chat, chat_manager)
+    vectorstore_path = safe_child_path(folder, "combined_index")
+    index_file = safe_child_path(vectorstore_path, "index.faiss")
+    metadata_file = safe_child_path(vectorstore_path, "index.pkl")
+    if not index_file.is_file() or not metadata_file.is_file():
         return None
-
-    # Load the existing index from disk.
     vector_store = VectorStore()
-    vector_store.load(vectorstore_path)
-
-    # Restore the RAG object around the loaded index.
+    vector_store.load(str(vectorstore_path))
     return RAG(vector_store, model)
 
 
@@ -139,94 +125,67 @@ def restore_chat_rag(chat, model):
 # Authentication
 # =========================================================
 
-if "authenticated_user" not in st.session_state:
-    st.session_state["authenticated_user"] = None
+def clear_user_state():
+    """Remove all previous user session data."""
+
+    for key in list(st.session_state.keys()):
+
+        del st.session_state[key]
 
 
-if st.session_state.authenticated_user is None:
+# Read the HttpOnly cookie from the browser request.
+session_token = st.context.cookies.get(
+    "aranavx_session"
+)
+
+# Validate the session against PostgreSQL.
+try:
+    authenticated_user = validate_session(session_token)
+
+except Exception:
+    clear_user_state()
+
+    st.error(
+        "Authentication service is temporarily unavailable."
+    )
+
+    st.stop()
+
+
+# Stop unauthorized users.
+if authenticated_user is None:
+
+    clear_user_state()
 
     st.title("🤖 ARANAVX CHATBOT")
-    st.subheader("Welcome! Please log in or create an account.")
 
-    login_tab, signup_tab = st.tabs(["Login", "Sign Up"])
+    st.subheader("Welcome to your AI assistant")
 
-    # Login form
-    with login_tab:
+    st.info("Please log in or create an account to continue.")
 
-        with st.form("login_form"):
+    st.link_button(
+        "Login / Create Account",
+        "/auth/page",
+        use_container_width=True
+    )
 
-            login_email = st.text_input("Email")
-
-            login_password = st.text_input(
-                "Password",
-                type="password"
-            )
-
-            login_submitted = st.form_submit_button(
-                "Login",
-                use_container_width=True
-            )
-
-        if login_submitted:
-
-            if not login_email.strip() or not login_password:
-                st.error("Please enter your email and password.")
-
-            else:
-                user = login_user(login_email, login_password)
-
-                if user:
-                    st.session_state.authenticated_user = user
-                    st.rerun()
-
-                else:
-                    st.error("Invalid email or password.")
-
-    # Signup form
-    with signup_tab:
-
-        with st.form("signup_form"):
-
-            signup_email = st.text_input("Email address")
-
-            signup_password = st.text_input(
-                "Create password",
-                type="password"
-            )
-
-            confirm_password = st.text_input(
-                "Confirm password",
-                type="password"
-            )
-
-            signup_submitted = st.form_submit_button(
-                "Create Account",
-                use_container_width=True
-            )
-
-        if signup_submitted:
-
-            if not signup_email.strip():
-                st.error("Please enter your email.")
-
-            elif signup_password != confirm_password:
-                st.error("Passwords do not match.")
-
-            else:
-                success, message = signup_user(
-                    signup_email,
-                    signup_password
-                )
-
-                if success:
-                    st.success(
-                        "Account created! Please log in."
-                    )
-                else:
-                    st.error(message)
-
-    # Stop until the user logs in.
     st.stop()
+
+
+# Clear previous user data if the account changes.
+previous_user = st.session_state.get(
+    "authenticated_user"
+)
+
+if (
+    previous_user is not None
+    and previous_user["id"] != authenticated_user["id"]
+):
+    clear_user_state()
+
+
+# Store the verified user.
+st.session_state.authenticated_user = authenticated_user
 
 
 # =========================================================
@@ -234,23 +193,15 @@ if st.session_state.authenticated_user is None:
 # =========================================================
 
 st.sidebar.success(
-    f"Logged in as {st.session_state.authenticated_user['email']}"
+    f"Logged in as {authenticated_user['email']}"
 )
 
-if st.sidebar.button("Logout"):
+st.sidebar.link_button(
+    "Logout",
+    "/auth/logout-page",
+    use_container_width=True
+)
 
-    st.session_state.authenticated_user = None
-
-    # Clear user-specific session objects.
-    for key in (
-        "chat_manager",
-        "chat_manager_user_id",
-        "chatbot",
-        "chatbot_user_id",
-    ):
-        st.session_state.pop(key, None)
-
-    st.rerun()
 
 
 # =========================================================
@@ -307,6 +258,16 @@ if current_chat is None:
     st.stop()
 
 
+try:
+    require_conversation_owner(chat_manager.db, current_chat.id, current_user_id)
+except PermissionError:
+    st.error("Conversation access denied.")
+    st.stop()
+except Exception:
+    st.error("Could not verify conversation access.")
+    st.stop()
+
+
 # Initialize the chatbot before PDF upload or chat operations.
 if (
     "chatbot" not in st.session_state
@@ -317,7 +278,8 @@ if (
     if current_chat.rag is None:
         current_chat.rag = restore_chat_rag(
             current_chat,
-            model
+            model,
+            chat_manager
         )
     # Initialize the chatbot with the restored RAG object.
     st.session_state.chatbot = ChatBot(
@@ -358,32 +320,25 @@ if uploaded_file is not None:
 
     pdf_bytes = uploaded_file.getvalue()
 
-    pdf_hash = hashlib.md5(pdf_bytes).hexdigest()
+    pdf_hash = hashlib.sha256(pdf_bytes).hexdigest()
 
-    # Separate folders for the current chat.
-    chat_document_folder = os.path.join(
-        DOCUMENT_FOLDER,
-        current_chat.id
-    )
-
-    chat_vectorstore_folder = os.path.join(
-        VECTORSTORE_FOLDER,
-        current_chat.id
-    )
-
-    os.makedirs(chat_document_folder, exist_ok=True)
-    os.makedirs(chat_vectorstore_folder, exist_ok=True)
-
-    # Combined index for PDFs belonging to this chat.
-    vectorstore_path = os.path.join(
-        chat_vectorstore_folder,
-        "combined_index"
-    )
-
-    manifest_path = os.path.join(
-        chat_vectorstore_folder,
-        "pdf_manifest.json"
-    )
+    # Verify ownership and obtain authorized paths.
+    try:
+        chat_document_folder, chat_vectorstore_folder = authorized_storage_paths(
+            current_chat, chat_manager
+        )
+        chat_document_folder.mkdir(parents=True, exist_ok=True)
+        chat_vectorstore_folder.mkdir(parents=True, exist_ok=True)
+        vectorstore_path = str(safe_child_path(chat_vectorstore_folder, "combined_index"))
+        manifest_path = safe_child_path(chat_vectorstore_folder, "pdf_manifest.json")
+        safe_child_path(vectorstore_path, "index.faiss")
+        safe_child_path(vectorstore_path, "index.pkl")
+    except PermissionError:
+        st.sidebar.error("Knowledge base access denied.")
+        st.stop()
+    except Exception:
+        st.sidebar.error("Could not initialize knowledge base storage.")
+        st.stop()
 
     # Restore uploaded PDF hashes after an app restart.
     if os.path.exists(manifest_path):
@@ -396,11 +351,21 @@ if uploaded_file is not None:
 
     if pdf_hash not in current_chat.pdf_hashes:
 
-        # Save the uploaded PDF.
-        pdf_path = os.path.join(
-            chat_document_folder,
-            uploaded_file.name
-        )
+        # Validate the original filename before adding its content hash.
+        try:
+            filename = uploaded_file.name
+            if not filename.lower().endswith(".pdf"):
+                raise ValueError("Invalid PDF filename.")
+            if len(filename.encode("utf-8")) > 180:
+                raise ValueError("Filename is too long.")
+            if any(ord(char) < 32 for char in filename):
+                raise ValueError("Invalid PDF filename.")
+            safe_child_path(chat_document_folder, filename)
+            stored_filename = f"{pdf_hash}_{filename}"
+            pdf_path = str(safe_child_path(chat_document_folder, stored_filename))
+        except (ValueError, PermissionError):
+            st.sidebar.error("Invalid PDF filename.")
+            st.stop()
 
         with open(pdf_path, "wb") as file:
             file.write(pdf_bytes)
@@ -420,6 +385,9 @@ if uploaded_file is not None:
         loader = DocumentLoader()
 
         documents = loader.load_pdf(pdf_path)
+
+        for document in documents:
+            document.metadata["source"] = uploaded_file.name
 
         chunks = loader.split_documents(documents)
 
@@ -512,7 +480,25 @@ for chat_id, chat in list(chat_manager.chats.items()):
             use_container_width=True
         ):
 
-            chat_manager.switch_chat(chat_id)
+            try:
+                require_conversation_owner(chat_manager.db, chat_id, current_user_id)
+            except Exception:
+                st.error("Could not verify conversation access.")
+                st.stop()
+
+            try:
+
+                chat_manager.switch_chat(chat_id)
+
+            except PermissionError:
+
+                st.error("Conversation access denied.")
+                st.stop()
+
+            except Exception:
+
+                st.error("Could not open conversation.")
+                st.stop()
 
             selected_chat = chat_manager.get_current_chat()
 
@@ -520,7 +506,8 @@ for chat_id, chat in list(chat_manager.chats.items()):
             if selected_chat.rag is None:
                 selected_chat.rag = restore_chat_rag(
                     selected_chat,
-                    model
+                    model,
+                    chat_manager
                 )
 
             # Attach the selected conversation and its own RAG object.
@@ -550,10 +537,24 @@ for chat_id, chat in list(chat_manager.chats.items()):
                 new_title = new_title.strip()
 
                 if new_title:
-                    chat_manager.rename_chat(
-                        chat_id,
-                        new_title
-                    )
+
+                    try:
+
+                        chat_manager.rename_chat(
+                            chat_id,
+                            new_title
+                        )
+
+                    except PermissionError:
+
+                        st.error("Conversation access denied.")
+                        st.stop()
+
+                    except Exception:
+
+                        st.error("Could not rename conversation.")
+                        st.stop()
+
                     st.rerun()
 
             st.divider()
@@ -564,7 +565,23 @@ for chat_id, chat in list(chat_manager.chats.items()):
                 use_container_width=True
             ):
 
-                chat_manager.delete_chat(chat_id)
+                try:
+
+                    chat_manager.delete_chat(chat_id)
+
+                except PermissionError:
+
+                    st.error("Conversation access denied.")
+                    st.stop()
+
+                except Exception:
+
+                    st.error(
+                        "Could not completely delete conversation. "
+                        "Please try again."
+                    )
+
+                    st.stop()
 
                 # Create a new chat if no conversations remain.
                 if not chat_manager.chats:
