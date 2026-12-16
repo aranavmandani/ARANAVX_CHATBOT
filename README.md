@@ -1,13 +1,16 @@
-# ARANAVX — Agentic AI Chatbot
+# ARANAVX V2 — Agentic AI Chatbot
 
-An agentic conversational AI application combining LangGraph tool orchestration, document-grounded question answering, web search, and persistent local conversation history.
+An agentic conversational AI application combining LangGraph tool orchestration, document-grounded question answering, web search, and persistent PostgreSQL conversation history and session-based authentication.
 
 ![Python](https://img.shields.io/badge/Python-3.12-blue?logo=python)
 ![Streamlit](https://img.shields.io/badge/Streamlit-UI-FF4B4B?logo=streamlit)
 ![LangGraph](https://img.shields.io/badge/LangGraph-Agent-16803C)
 ![FAISS](https://img.shields.io/badge/FAISS-Vector_Search-blue)
-![Tests](https://img.shields.io/badge/tests-118_passed-brightgreen)
-![Coverage](https://img.shields.io/badge/backend_coverage-84%25-brightgreen)
+![FastAPI](https://img.shields.io/badge/FastAPI-Authentication-009688?logo=fastapi)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-Neon-4169E1?logo=postgresql)
+![Docker](https://img.shields.io/badge/Docker-Containerized-2496ED?logo=docker)
+![Tests](https://img.shields.io/badge/tests-304_passed-brightgreen)
+[![Live Demo](https://img.shields.io/badge/Live_Demo-Render-46E3B7?logo=render)](https://aranavx-chatbot.onrender.com)
 
 **Live demo:** 
 [Launch ARANAVX Chatbot](https://aranavx-chatbot.onrender.com)
@@ -20,10 +23,12 @@ An agentic conversational AI application combining LangGraph tool orchestration,
 - **Source citations:** Display document names and page references when available.
 - **Streaming responses:** Incrementally render assistant text using LangGraph message streaming.
 - **Conversation management:** Create, switch, rename, and delete chats with automatic titles.
-- **Authentication:** Signup and login with Argon2 password hashing and user-scoped conversation storage.
-- **History management:** SQLite persistence and bounded conversation context for model requests.
+- **Authentication:** FastAPI signup and login, Argon2 password hashing, HttpOnly session cookies, 30-day remember-me option, session expiration and revocation.
+- **Access controls:** User-scoped conversations and document storage, request-origin checks, input validation and authentication rate limiting.
+- **History management:** Neon PostgreSQL persistence and bounded conversation context for model requests.
 - **Error handling:** User-friendly API error messages and fallback conversation titles.
-- **Automated testing:** 118 passing tests across 13 test modules.
+- **Automated testing:** 304 passing tests in the reported local regression baseline.
+- **Cloud deployment:** Docker packages Streamlit, FastAPI and Caddy into one Render web service.
 
 ## Technology Stack
 
@@ -37,18 +42,25 @@ An agentic conversational AI application combining LangGraph tool orchestration,
 | Vector search | FAISS CPU |
 | PDF processing | PyPDFLoader, pypdf, RecursiveCharacterTextSplitter |
 | Web search | Tavily |
-| Database | SQLite, SQLAlchemy |
+| Database | Neon PostgreSQL, SQLAlchemy, psycopg |
+| Authentication API | FastAPI, Uvicorn |
+| Rate limiting | SlowAPI |
 | Password hashing | Argon2 |
 | Testing | Pytest, pytest-cov |
-| Deployment target | Render |
+| Reverse proxy | Caddy |
+| Containerization | Docker |
+| Deployment | Render |
 
 ## System Architecture
 
 ```mermaid
 flowchart TD
-    U[User] --> UI[Streamlit UI]
-    UI --> AUTH[Authentication]
-    AUTH --> DB[(SQLite)]
+    U[User Browser] --> HTTPS[Render HTTPS]
+    HTTPS --> P[Caddy Reverse Proxy]
+    P -->|Application routes| UI[Streamlit UI]
+    P -->|Auth routes| AUTH[FastAPI Authentication]
+    AUTH --> DB[(Neon PostgreSQL)]
+    UI -->|Validate session| DB
     UI --> C[ChatBot Controller]
     C --> H[Bounded Conversation History]
     H --> A[LangGraph Agent]
@@ -57,7 +69,7 @@ flowchart TD
     A <--> W[Tavily Web Search]
     A <--> M[Calculator]
     A <--> T[Date and Time]
-    R <--> F[(FAISS Index)]
+    R <--> F[(User-scoped FAISS Index)]
     R --> E[Cohere Embeddings]
     R --> L
     A --> S[Streamed Assistant Text]
@@ -93,15 +105,23 @@ The agent can call the PDF retrieval tool when a question requires information f
 ARANAVX_CHATBOT/
 ├── backend/
 │   ├── agent.py
+│   ├── access_control.py
 │   ├── auth.py
+│   ├── auth_api.py
+│   ├── auth_error_handler.py
 │   ├── auth_database.py
 │   ├── chat.py
 │   ├── chat_manager.py
 │   ├── chatbot.py
+│   ├── config.py
 │   ├── database.py
 │   ├── error_handler.py
 │   ├── llm.py
+│   ├── maintenance.py
 │   ├── memory.py
+│   ├── rate_limiter.py
+│   ├── session_manager.py
+│   ├── validators.py
 │   ├── tools.py
 │   └── rag/
 │       ├── document_loader.py
@@ -109,8 +129,16 @@ ARANAVX_CHATBOT/
 │       ├── rag.py
 │       └── vector_store.py
 ├── frontend/
-│   └── app.py
-├── tests/                     # 13 test modules
+│   ├── app.py
+│   └── templates/
+│       ├── auth.html
+│       └── logout.html
+├── tests/
+├── Dockerfile
+├── .dockerignore
+├── Caddyfile
+├── Caddyfile.production
+├── start.sh
 ├── .env.example
 ├── .gitignore
 ├── .python-version
@@ -160,17 +188,42 @@ Copy `.env.example` to `.env` (`cp .env.example .env` on macOS/Linux or `Copy-It
 GROQ_API_KEY=your_groq_api_key_here
 COHERE_API_KEY=your_cohere_api_key_here
 TAVILY_API_KEY=your_tavily_api_key_here
+DATABASE_URL=postgresql+psycopg://username:password@hostname/database?sslmode=require
+APP_ENV=development
+APP_ORIGIN=http://localhost:8080
+COOKIE_SECURE=false
 ```
 
 Never commit real API keys. Internet access and valid provider credentials are required for live AI features.
 
-### 5. Run the application
+### 5. Run the application with Docker (recommended)
+
+Install Docker Desktop or Docker Engine. From the repository root, run:
 
 ```bash
-python -m streamlit run frontend/app.py
+docker build -t aranavx-chatbot:v2 .
+docker run --rm --name aranavx-chatbot --env-file .env -e PORT=8080 -p 127.0.0.1:8080:8080 aranavx-chatbot:v2
 ```
 
-Open the local URL printed by Streamlit (normally `http://localhost:8501`).
+Open [http://localhost:8080](http://localhost:8080). Keep environment values unquoted for Docker's `--env-file` parser. Use a dedicated development database rather than production credentials when experimenting.
+
+### Alternative: Run without Docker
+
+Install Caddy and start the following commands in three separate terminals, using the project virtual environment for Python commands:
+
+```bash
+python -m uvicorn backend.auth_api:app --host 127.0.0.1 --port 8000
+```
+
+```bash
+python -m streamlit run frontend/app.py --server.address 127.0.0.1 --server.port 8501
+```
+
+```bash
+caddy run --config Caddyfile --adapter caddyfile
+```
+
+Access the application through Caddy at `http://localhost:8080`, not the internal Streamlit port.
 
 ## Example Usage
 
@@ -184,68 +237,74 @@ Open the local URL printed by Streamlit (normally `http://localhost:8501`).
 
 ## Automated Testing
 
-The latest local test run reported **118 passed, 1 warning in 0.98 seconds**, using Python 3.12.13. A separate coverage report measured **84% backend statement coverage**.
+The reported local regression baseline is **304 passing tests**. Tests cover agent tools, conversation management, RAG components, PostgreSQL operations, authentication, sessions, validation, error handling and access controls. This is a local result, not a live CI badge. Current coverage has not been remeasured for this README.
 
-| Test module | Tests |
-|---|---:|
-| Agent | 8 |
-| Authentication | 10 |
-| Chat manager | 15 |
-| Chatbot | 8 |
-| Database | 6 |
-| Document loader | 3 |
-| Embeddings | 1 |
-| Error handler | 12 |
-| History | 8 |
-| LLM | 2 |
-| RAG | 8 |
-| Tools | 28 |
-| Vector store | 9 |
-| **Total** | **118** |
-
-Install development dependencies and run tests:
+Install development dependencies:
 
 ```bash
 python -m pip install -r requirements-dev.txt
-python -m pytest
 ```
 
-Generate a coverage report with an 80% minimum threshold:
+Configure a dedicated local PostgreSQL test database and `.env.test` before running tests. The test configuration uses a database named `aranavx_test` and a user named `aranavx_test_user`:
+
+```env
+DATABASE_URL=postgresql+psycopg://aranavx_test_user:local_test_password@127.0.0.1:5432/aranavx_test
+APP_ENV=testing
+APP_ORIGIN=http://localhost:8080
+COOKIE_SECURE=false
+```
+
+Never point the test suite at production: test fixtures clear test tables.
 
 ```bash
+python -m pytest
 python -m pytest --cov=backend --cov-report=term-missing --cov-report=html --cov-fail-under=80
 ```
 
-Tests use mocked AI services and temporary databases for test operations. They do not establish live API reliability, retrieval accuracy, or answer faithfulness. Badges above reflect local results, not a live CI status.
+Mocked AI tests do not establish live API reliability, retrieval accuracy or answer faithfulness.
 
 ## Render Deployment
 
-Create a Python Web Service connected to the repository and configure:
+**Live application:** https://aranavx-chatbot.onrender.com
+
+The application runs as a Docker web service with Caddy routing requests to Streamlit and FastAPI. Render terminates public HTTPS; the container listens on the assigned `PORT`.
 
 | Setting | Value |
 |---|---|
+| Runtime | Docker |
 | Branch | `main` |
-| Build command | `pip install -r requirements.txt` |
-| Start command | `streamlit run frontend/app.py --server.address 0.0.0.0 --server.port $PORT` |
-| Python version | 3.12.13 (project version file) |
+| Dockerfile path | `./Dockerfile` |
+| Docker build context | `.` |
+| Docker command | Default Dockerfile CMD |
+| Recommended health check | `/auth/health` |
 
-Set the three API keys in the Render environment settings. Verify authentication, chat management, PDF retrieval, citations, streaming, and tool execution after deployment.
+Set the three API keys and `DATABASE_URL` in Render's environment settings, along with:
+
+```env
+APP_ENV=production
+APP_ORIGIN=https://aranavx-chatbot.onrender.com
+COOKIE_SECURE=true
+```
+
+Do not commit credentials or bake them into the image. Let Render supply `PORT`. Verify login, streaming, chat persistence, document retrieval and tool execution after deployment. The authentication health endpoint confirms API responsiveness, not full application health.
 
 ## Limitations and Data Handling
 
-- SQLite databases (`users.db`, `chatbot.db`), uploaded documents, and FAISS indexes use local filesystem storage. On ephemeral hosting such as Render's free web service, these may be lost after restarts or redeployments.
-- PDF source metadata is not separately persisted in SQLite.
+- Accounts, sessions, conversations and messages are stored in Neon PostgreSQL. Uploaded PDFs and FAISS indexes still use the container filesystem and may be lost after restarts or redeployments on Render.
+- PDF source metadata is not separately persisted in PostgreSQL.
 - API quotas and large tool responses can affect availability and latency; history trimming does not guarantee avoidance of rate limits.
 - Streaming filters structured tool-call and reasoning events, but does not guarantee final-answer-only text for every model behavior.
 - Only load trusted, application-generated FAISS indexes because local index loading permits pickle deserialization.
 - Documents and queries may be processed by external AI providers. Avoid uploading sensitive documents to a public demo.
-- Formal RAG quality evaluation and production security validation have not been completed.
+- Formal RAG quality evaluation and an independent production security audit have not been completed.
+- Authentication rate limits use in-memory storage and reset on process restart. Filesystem cleanup and database operations are not atomic.
 
 ## Future Improvements
 
 - RAG retrieval and generation evaluation.
 - Hybrid retrieval and reranking.
-- Persistent cloud database and document storage.
+- Persistent cloud object storage for PDFs and FAISS indexes.
+- Distributed rate limiting and improved production monitoring.
 - Agent tracing and monitoring.
 - Continuous integration for automated tests.
 
